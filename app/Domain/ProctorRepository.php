@@ -328,23 +328,37 @@ final class ProctorRepository
         if (!$this->ready()) {
             return [];
         }
+        // รวมวิชาที่ร่วมสอน · ก่อนรัน migration 000144 (ไม่มี course_instructors) ใช้เฉพาะวิชาของตัวเอง
         try {
-            return array_map(static fn (array $r): array => [
-                'course_id' => (int) $r['course_id'], 'quiz_id' => (int) $r['quiz_id'],
-                'title' => (string) $r['title'], 'n' => (int) $r['n'],
-            ], $this->db->all(
-                'SELECT q.course_id, q.id AS quiz_id, q.title, COUNT(*) AS n
-                 FROM {quiz_attempts} a
-                 JOIN {quizzes} q ON q.id = a.quiz_id
-                 JOIN {courses} c ON c.id = q.course_id
-                 WHERE c.teacher_id = ? AND a.status = \'in_progress\' AND a.proctor_locked_at IS NOT NULL
-                   AND q.deleted_at IS NULL
-                 GROUP BY q.id, q.course_id, q.title
-                 ORDER BY MIN(a.proctor_locked_at)',
-                [$teacherId]
-            ));
+            return $this->pendingWhere('(c.teacher_id = ? OR EXISTS (SELECT 1 FROM {course_instructors} ci WHERE ci.course_id = c.id AND ci.user_id = ?))', [$teacherId, $teacherId]);
+        } catch (PDOException) {
+        }
+        try {
+            return $this->pendingWhere('c.teacher_id = ?', [$teacherId]);
         } catch (PDOException) {
             return [];
         }
+    }
+
+    /**
+     * @param list<int> $params
+     * @return list<array{course_id:int,quiz_id:int,title:string,n:int}>
+     */
+    private function pendingWhere(string $teaches, array $params): array
+    {
+        return array_map(static fn (array $r): array => [
+            'course_id' => (int) $r['course_id'], 'quiz_id' => (int) $r['quiz_id'],
+            'title' => (string) $r['title'], 'n' => (int) $r['n'],
+        ], $this->db->all(
+            'SELECT q.course_id, q.id AS quiz_id, q.title, COUNT(*) AS n
+             FROM {quiz_attempts} a
+             JOIN {quizzes} q ON q.id = a.quiz_id
+             JOIN {courses} c ON c.id = q.course_id
+             WHERE ' . $teaches . ' AND a.status = \'in_progress\' AND a.proctor_locked_at IS NOT NULL
+               AND q.deleted_at IS NULL
+             GROUP BY q.id, q.course_id, q.title
+             ORDER BY MIN(a.proctor_locked_at)',
+            $params
+        ));
     }
 }

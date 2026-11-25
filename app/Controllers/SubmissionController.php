@@ -343,7 +343,7 @@ final class SubmissionController
     private function ownedCourse(Request $request, int $courseId): array
     {
         $course = $this->courses->find($courseId);
-        if ($course === null || (int) $course['teacher_id'] !== (int) $request->getAttribute('user')['id']) {
+        if ($course === null || !$this->courses->canTeach($course, (int) $request->getAttribute('user')['id'])) {
             throw new HttpNotFoundException($request, 'ไม่พบรายวิชานี้');
         }
 

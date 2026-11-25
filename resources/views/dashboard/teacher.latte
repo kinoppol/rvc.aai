@@ -62,6 +62,7 @@
                     <div class="course-card-body">
                         <div class="meta">{$c['classroom_name'] ?? 'ยังไม่ระบุกลุ่มเรียน'} · {$c['student_count']} คน</div>
                         <div class="note">{$c['unit_count']} หน่วยการเรียน</div>
+                        {if !empty($c['is_co'])}<span class="chip co-chip" title="รายวิชาของ {$c['owner_name']} · คุณร่วมสอน"><span class="msi" aria-hidden="true">co_present</span>ร่วมสอน · {$c['owner_name']}</span>{/if}
                     </div>
                     <div class="course-card-icons" aria-hidden="true">
                         <span class="msi" title="นักเรียน">group</span>

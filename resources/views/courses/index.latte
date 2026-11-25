@@ -61,9 +61,10 @@
                                 {if $selectedTerm === 'all' && $c['term_name']} · {$c['term_name']}{/if}
                             </div>
                             {if $c['status'] === 'archived'}<span class="chip chip-muted" style="margin-top:8px">เก็บเข้าคลังแล้ว</span>{/if}
+                            {if !empty($c['is_co'])}<span class="chip co-chip" title="รายวิชาของ {$c['owner_name']} · คุณร่วมสอน"><span class="msi" aria-hidden="true">co_present</span>ร่วมสอน · {$c['owner_name']}</span>{/if}
                         </div>
                     </a>
-                    {if $c['status'] === 'active'}
+                    {if $c['status'] === 'active' && empty($c['is_co'])}
                     <form method="post" action="{$base}/courses/{$c['id']}/landing" class="course-card-foot">
                         <input type="hidden" name="_token" value="{$csrf}">
                         <input type="hidden" name="visible" value="{$published ? '0' : '1'}">

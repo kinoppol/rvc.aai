@@ -123,8 +123,22 @@ final class QuizRepository
         );
     }
 
-    /** @return list<array<string,mixed>> ถังขยะของทุกรายวิชาที่ครูคนนี้สอน ลบล่าสุดขึ้นก่อน */
+    /** @return list<array<string,mixed>> ถังขยะของทุกรายวิชาที่ครูคนนี้สอน (รวมวิชาที่ร่วมสอน) ลบล่าสุดขึ้นก่อน */
     public function trashedForTeacher(int $teacherId): array
+    {
+        try {
+            return $this->trashedWhere('(c.teacher_id = ? OR EXISTS (SELECT 1 FROM {course_instructors} ci WHERE ci.course_id = c.id AND ci.user_id = ?))', [$teacherId, $teacherId]);
+        } catch (\PDOException) {
+            // ก่อนรัน migration 000144 ยังไม่มีตาราง course_instructors
+            return $this->trashedWhere('c.teacher_id = ?', [$teacherId]);
+        }
+    }
+
+    /**
+     * @param list<int> $params
+     * @return list<array<string,mixed>>
+     */
+    private function trashedWhere(string $teaches, array $params): array
     {
         return $this->db->all(
             'SELECT q.id, q.course_id, q.title, q.kind, q.deleted_at, u.title AS unit_title,
@@ -135,9 +149,9 @@ final class QuizRepository
              FROM {quizzes} q
              JOIN {courses} c ON c.id = q.course_id
              LEFT JOIN {units} u ON u.id = q.unit_id
-             WHERE c.teacher_id = ? AND q.deleted_at IS NOT NULL
+             WHERE ' . $teaches . ' AND q.deleted_at IS NOT NULL
              ORDER BY q.deleted_at DESC',
-            [$teacherId]
+            $params
         );
     }
 

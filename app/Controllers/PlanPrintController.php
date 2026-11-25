@@ -52,15 +52,15 @@ final class PlanPrintController
         if ($course === null) {
             throw new HttpNotFoundException($request, 'ไม่พบรายวิชานี้');
         }
-        // เจ้าของรายวิชา หรือผู้ตรวจแผน (หัวหน้างานพัฒนาหลักสูตร ผู้ดูแลครู ผู้ดูแลระบบ) ซึ่งเปิดดูจาก /plans/{id}
-        $owner = (int) $course['teacher_id'] === (int) $user['id'];
+        // ครูผู้สอน (เจ้าของหรือครูร่วมสอน) หรือผู้ตรวจแผน (หัวหน้างานพัฒนาหลักสูตร ผู้ดูแลครู ผู้ดูแลระบบ) ซึ่งเปิดดูจาก /plans/{id}
+        $owner = $this->courses->canTeach($course, (int) $user['id']);
         if (!$owner && !Roles::canReviewPlans($user)) {
             throw new HttpForbiddenException($request, 'คุณไม่ได้เป็นผู้สอนรายวิชานี้');
         }
 
-        // ลิงก์แชร์ (เฉพาะเจ้าของ) · ก่อนรัน migration 000133 คอลัมน์ยังไม่มี = ซ่อนปุ่มแชร์
+        // ลิงก์แชร์ (เฉพาะเจ้าของรายวิชา ไม่รวมครูร่วมสอน) · ก่อนรัน migration 000133 คอลัมน์ยังไม่มี = ซ่อนปุ่มแชร์
         $share = null;
-        if ($owner && array_key_exists('plan_share_token', $course)) {
+        if ((int) $course['teacher_id'] === (int) $user['id'] && array_key_exists('plan_share_token', $course)) {
             $token = (string) ($course['plan_share_token'] ?? '');
             $share = [
                 'url' => $token !== '' ? $this->shareUrl($request, $token) : null,
@@ -81,7 +81,7 @@ final class PlanPrintController
         if ($course === null) {
             throw new HttpNotFoundException($request, 'ไม่พบรายวิชานี้');
         }
-        if ((int) $course['teacher_id'] !== (int) $user['id']) {
+        if (!$this->courses->canTeach($course, (int) $user['id'])) {
             throw new HttpForbiddenException($request, 'คุณไม่ได้เป็นผู้สอนรายวิชานี้');
         }
 

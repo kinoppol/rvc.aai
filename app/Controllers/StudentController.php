@@ -7,6 +7,7 @@ namespace App\Controllers;
 use App\Domain\AssignmentRepository;
 use App\Domain\AttemptRepository;
 use App\Domain\CourseFeedRepository;
+use App\Domain\CourseRepository;
 use App\Domain\EnrollmentRepository;
 use App\Domain\LearnPathRepository;
 use App\Domain\ProctorRepository;
@@ -44,6 +45,7 @@ final class StudentController
         private readonly CourseFeedRepository $feed,
         private readonly AssignmentRepository $assignments,
         private readonly ProctorRepository $proctor,
+        private readonly CourseRepository $courses,
     ) {
     }
 
@@ -80,7 +82,7 @@ final class StudentController
     {
         $user = $request->getAttribute('user');
         $course = $this->courseRow((int) $args['courseId']);
-        if ($course === null || (int) $course['teacher_id'] !== (int) $user['id']) {
+        if ($course === null || !$this->courses->canTeach($course, (int) $user['id'])) {
             throw new HttpNotFoundException($request, 'ไม่พบรายวิชานี้');
         }
 
@@ -411,7 +413,7 @@ final class StudentController
         $user = $request->getAttribute('user');
         $quiz = $this->quizzes->find((int) $args['quizId']);
         $course = $quiz !== null ? $this->courseRow((int) $quiz['course_id']) : null;
-        if ($quiz === null || $course === null || (int) $course['teacher_id'] !== (int) $user['id']) {
+        if ($quiz === null || $course === null || !$this->courses->canTeach($course, (int) $user['id'])) {
             throw new HttpNotFoundException($request, 'ไม่พบแบบทดสอบนี้');
         }
 
@@ -588,7 +590,7 @@ final class StudentController
     private function teacherUnit(Request $request, int $courseId, int $unitId, int $teacherId): array
     {
         $course = $this->courseRow($courseId);
-        if ($course === null || (int) $course['teacher_id'] !== $teacherId) {
+        if ($course === null || !$this->courses->canTeach($course, $teacherId)) {
             throw new HttpNotFoundException($request, 'ไม่พบรายวิชานี้');
         }
         $unit = $this->units->find($unitId);

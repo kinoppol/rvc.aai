@@ -970,6 +970,21 @@ button.tab { border: 0; background: none; cursor: pointer; }
 .join-card-form { display: flex; gap: 8px; flex: 1 1 280px; max-width: 420px; }
 .join-code-input { text-transform: uppercase; letter-spacing: .08em; }
 .join-invite { margin-bottom: 18px; }
+
+/* ครูร่วมสอน (แท็บผู้สอนของรายวิชา) */
+.co-teach .list { margin-top: 14px; }
+.co-teach-empty { margin: 12px 4px 0; }
+.co-teach-invite { margin-top: 18px; }
+.co-teach-invite h2 { display: flex; align-items: center; gap: 8px; }
+.co-teach-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.co-teach-row > select, .co-teach-row > .combo { flex: 1 1 280px; max-width: 520px; }
+.co-badge {
+    display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 2px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 700; background: rgba(255,255,255,.22); color: #fff; vertical-align: middle;
+}
+.co-badge .msi { font-size: 16px; }
+.co-chip { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.co-chip .msi { font-size: 15px; }
 .join-invite-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .join-invite-body { display: grid; grid-template-columns: minmax(180px, auto) 1fr; gap: 18px 28px; margin-top: 8px; }
 .join-invite-body.is-off { opacity: .45; }

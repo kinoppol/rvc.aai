@@ -964,7 +964,7 @@ final class UnitController
         if ($course === null) {
             throw new HttpNotFoundException($request, 'ไม่พบรายวิชานี้');
         }
-        if ((int) $course['teacher_id'] !== $teacherId) {
+        if (!$this->courses->canTeach($course, $teacherId)) {
             throw new HttpForbiddenException($request, 'คุณไม่ได้เป็นผู้สอนรายวิชานี้');
         }
 

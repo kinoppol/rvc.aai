@@ -17,22 +17,60 @@ final class CourseRepository
     private const JOIN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     private const JOIN_LENGTH = 6;
 
+    private ?bool $instructorsReady = null;
+
     public function __construct(private readonly Db $db)
     {
     }
 
+    /** ตาราง course_instructors มีแล้วหรือยัง (migration 000144) — ก่อนรัน ครูเห็นเฉพาะวิชาของตัวเองเหมือนเดิม */
+    public function instructorsReady(): bool
+    {
+        if ($this->instructorsReady === null) {
+            try {
+                $this->instructorsReady = $this->db->first("SHOW TABLES LIKE '" . $this->db->prefix() . "course_instructors'") !== null;
+            } catch (\PDOException) {
+                $this->instructorsReady = false;
+            }
+        }
+
+        return $this->instructorsReady;
+    }
+
+    /**
+     * เงื่อนไข SQL "ครูคนนี้สอนวิชา c" (เจ้าของ หรือครูร่วมสอน) พร้อมพารามิเตอร์
+     *
+     * @return array{0:string,1:list<int>}
+     */
+    private function teachesWhere(int $userId): array
+    {
+        if (!$this->instructorsReady()) {
+            return ['c.teacher_id = ?', [$userId]];
+        }
+
+        return [
+            '(c.teacher_id = ? OR EXISTS (SELECT 1 FROM {course_instructors} ci WHERE ci.course_id = c.id AND ci.user_id = ?))',
+            [$userId, $userId],
+        ];
+    }
+
+    /** คอลัมน์ is_co (1 = ร่วมสอน ไม่ใช่เจ้าของ) + ชื่อเจ้าของรายวิชา — ต้องส่ง user id เป็นพารามิเตอร์แรก */
+    private const CO_COLUMNS = ', (c.teacher_id <> ?) AS is_co,
+                    (SELECT o.full_name FROM {users} o WHERE o.id = c.teacher_id) AS owner_name';
+
     /** @return list<array<string,mixed>> รายวิชาที่ครูคนนี้สอนในภาคเรียนปัจจุบัน */
     public function forTeacher(int $teacherId): array
     {
+        [$teaches, $params] = $this->teachesWhere($teacherId);
         $rows = $this->db->all(
             'SELECT c.*, cr.name AS classroom_name,
                     (SELECT COUNT(*) FROM {enrollments} e WHERE e.course_id = c.id AND e.status = \'active\') AS student_count,
-                    (SELECT COUNT(*) FROM {units} u WHERE u.course_id = c.id) AS unit_count
+                    (SELECT COUNT(*) FROM {units} u WHERE u.course_id = c.id) AS unit_count' . self::CO_COLUMNS . '
              FROM {courses} c
              LEFT JOIN {classrooms} cr ON cr.id = c.classroom_id
-             WHERE c.teacher_id = ? AND c.status = \'active\'
-             ORDER BY c.code',
-            [$teacherId]
+             WHERE ' . $teaches . ' AND c.status = \'active\'
+             ORDER BY is_co, c.code',
+            [$teacherId, ...$params]
         );
 
         // สีและรูปหน้าปกของแต่ละวิชา (คงที่ต่อวิชา ไม่ขึ้นกับลำดับในรายการ)
@@ -49,8 +87,7 @@ final class CourseRepository
     public function forTeacherInTerm(int $teacherId, ?int $termId, ?int $currentTermId): array
     {
         $isCurrent = $termId !== null && $termId === $currentTermId;
-        $where = 'c.teacher_id = ?';
-        $params = [$teacherId];
+        [$where, $params] = $this->teachesWhere($teacherId);
 
         if ($termId !== null) {
             $where .= $isCurrent ? ' AND (c.term_id = ? OR c.term_id IS NULL)' : ' AND c.term_id = ?';
@@ -61,13 +98,13 @@ final class CourseRepository
         return Cover::decorateAll($this->db->all(
             'SELECT c.*, cr.name AS classroom_name, t.name AS term_name,
                     (SELECT COUNT(*) FROM {enrollments} e WHERE e.course_id = c.id AND e.status = \'active\') AS student_count,
-                    (SELECT COUNT(*) FROM {units} u WHERE u.course_id = c.id) AS unit_count
+                    (SELECT COUNT(*) FROM {units} u WHERE u.course_id = c.id) AS unit_count' . self::CO_COLUMNS . '
              FROM {courses} c
              LEFT JOIN {classrooms} cr ON cr.id = c.classroom_id
              LEFT JOIN {academic_terms} t ON t.id = c.term_id
              WHERE ' . $where . '
-             ORDER BY t.academic_year DESC, t.semester DESC, c.status, c.code',
-            $params
+             ORDER BY t.academic_year DESC, t.semester DESC, c.status, is_co, c.code',
+            [$teacherId, ...$params]
         ));
     }
 
@@ -78,12 +115,13 @@ final class CourseRepository
      */
     public function teacherTerms(int $teacherId, ?int $currentTermId): array
     {
+        [$teaches, $params] = $this->teachesWhere($teacherId);
         $rows = $this->db->all(
             'SELECT t.id, t.name, t.academic_year, t.semester,
-                    (SELECT COUNT(*) FROM {courses} c WHERE c.term_id = t.id AND c.teacher_id = ?
+                    (SELECT COUNT(*) FROM {courses} c WHERE c.term_id = t.id AND ' . $teaches . '
                         AND c.status IN (\'active\',\'archived\')) AS n
              FROM {academic_terms} t ORDER BY t.academic_year DESC, t.semester DESC',
-            [$teacherId]
+            $params
         );
 
         $out = [];
@@ -226,12 +264,97 @@ final class CourseRepository
         return $id > 0 ? $id : null;
     }
 
-    /** ครูเป็นเจ้าของรายวิชานี้หรือไม่ */
+    /** ครูสอนรายวิชานี้หรือไม่ (เจ้าของหรือครูร่วมสอน) — ใช้ก่อนเพิ่มเนื้อหาลงรายวิชา */
     public function ownedByTeacher(int $courseId, int $teacherId): bool
     {
+        [$teaches, $params] = $this->teachesWhere($teacherId);
+
         return $this->db->int(
-            'SELECT COUNT(*) FROM {courses} WHERE id = ? AND teacher_id = ?',
-            [$courseId, $teacherId]
+            'SELECT COUNT(*) FROM {courses} c WHERE c.id = ? AND ' . $teaches,
+            [$courseId, ...$params]
+        ) > 0;
+    }
+
+    /**
+     * ครูคนนี้สอนรายวิชานี้หรือไม่: เจ้าของ หรือครูร่วมสอนที่เจ้าของเชิญไว้
+     *
+     * @param array<string,mixed> $course
+     */
+    public function canTeach(array $course, int $userId): bool
+    {
+        return (int) $course['teacher_id'] === $userId || $this->isCoInstructor((int) $course['id'], $userId);
+    }
+
+    public function isCoInstructor(int $courseId, int $userId): bool
+    {
+        if (!$this->instructorsReady()) {
+            return false;
+        }
+
+        return $this->db->int(
+            'SELECT COUNT(*) FROM {course_instructors} WHERE course_id = ? AND user_id = ?',
+            [$courseId, $userId]
+        ) > 0;
+    }
+
+    /** @return list<array<string,mixed>> ครูร่วมสอนของรายวิชา */
+    public function coInstructors(int $courseId): array
+    {
+        if (!$this->instructorsReady()) {
+            return [];
+        }
+
+        return $this->db->all(
+            'SELECT u.id, u.full_name, u.username, u.subject_area, ci.created_at
+             FROM {course_instructors} ci
+             JOIN {users} u ON u.id = ci.user_id
+             WHERE ci.course_id = ?
+             ORDER BY u.full_name',
+            [$courseId]
+        );
+    }
+
+    /**
+     * ครูที่เชิญมาร่วมสอนได้: ครู/ผู้ดูแลครู และผู้ดูแลระบบที่สอนด้วย ที่ใช้งานอยู่
+     * ยกเว้นเจ้าของรายวิชาและคนที่ร่วมสอนอยู่แล้ว
+     *
+     * @param array<string,mixed> $course
+     * @return list<array<string,mixed>>
+     */
+    public function invitableTeachers(array $course): array
+    {
+        $params = [(int) $course['teacher_id']];
+        $exclude = '';
+        if ($this->instructorsReady()) {
+            $exclude = ' AND u.id NOT IN (SELECT ci.user_id FROM {course_instructors} ci WHERE ci.course_id = ?)';
+            $params[] = (int) $course['id'];
+        }
+
+        return $this->db->all(
+            "SELECT u.id, u.full_name, u.username, u.subject_area
+             FROM {users} u
+             WHERE u.status = 'active' AND u.id <> ?
+               AND (u.role IN ('teacher','supervisor')
+                    OR (u.role = 'admin' AND EXISTS (SELECT 1 FROM {settings} s WHERE s.name = CONCAT('admin_teaches:', u.id) AND s.value = '1')))
+               AND u.full_name IS NOT NULL AND u.full_name <> ''" . $exclude . '
+             ORDER BY u.full_name',
+            $params
+        );
+    }
+
+    public function addCoInstructor(int $courseId, int $userId, int $addedBy): void
+    {
+        $this->db->run(
+            'INSERT IGNORE INTO {course_instructors} (course_id, user_id, added_by) VALUES (?, ?, ?)',
+            [$courseId, $userId, $addedBy]
+        );
+    }
+
+    public function removeCoInstructor(int $courseId, int $userId): bool
+    {
+        return $this->db->run(
+            'DELETE FROM {course_instructors} WHERE course_id = ? AND user_id = ?',
+            [$courseId, $userId]
         ) > 0;
     }
 

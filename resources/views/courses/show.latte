@@ -16,9 +16,10 @@
                     <h1>{$course['name']}</h1>
                     <div class="course-head-stats">
                         {$course['student_count']} นักเรียน · {$course['unit_count']} หน่วยการเรียน
+                        {if !$isOwner}<span class="co-badge" title="เจ้าของรายวิชาเชิญคุณมาร่วมสอน"><span class="msi" aria-hidden="true">co_present</span>ร่วมสอน</span>{/if}
                     </div>
                     <div class="banner-actions">
-                        <a class="btn btn-icon-text" href="{$base}/courses/{$course['id']}/edit"><span class="msi" aria-hidden="true">edit</span>แก้ไขรายวิชา</a>
+                        {if $isOwner}<a class="btn btn-icon-text" href="{$base}/courses/{$course['id']}/edit"><span class="msi" aria-hidden="true">edit</span>แก้ไขรายวิชา</a>{/if}
                         <a class="btn btn-icon-text" href="{$base}/courses/{$course['id']}/preview" title="เปิดดูรายวิชานี้แบบที่นักเรียนเห็น"><span class="msi" aria-hidden="true">visibility</span>มุมมองนักเรียน</a>
                         <a class="btn btn-icon-text" href="{$base}/courses/{$course['id']}/plan-print" target="_blank"><span class="msi" aria-hidden="true">print</span>พิมพ์แผนการสอน</a>
                         {if $course['ai_quiz_enabled'] || $course['ai_lesson_plan_enabled']}
@@ -48,7 +49,7 @@
             </div>
 
             <div class="tabs">
-                {var $tabs = ['units' => ['หน่วยการเรียน', 'library_books'], 'feed' => ['ประกาศ', 'campaign'], 'quizzes' => ['แบบทดสอบ', 'quiz'], 'worksheets' => ['ใบงาน', 'description'], 'tasks' => ['งานที่มอบหมาย', 'assignment'], 'students' => ['นักเรียน', 'group'], 'scores' => ['คะแนน', 'leaderboard'], 'reports' => ['บันทึกหลังสอน', 'edit_note']]}
+                {var $tabs = ['units' => ['หน่วยการเรียน', 'library_books'], 'feed' => ['ประกาศ', 'campaign'], 'quizzes' => ['แบบทดสอบ', 'quiz'], 'worksheets' => ['ใบงาน', 'description'], 'tasks' => ['งานที่มอบหมาย', 'assignment'], 'students' => ['นักเรียน', 'group'], 'scores' => ['คะแนน', 'leaderboard'], 'reports' => ['บันทึกหลังสอน', 'edit_note'], 'teachers' => ['ผู้สอน', 'co_present']]}
                 {foreach $tabs as $key => [$label, $icon]}
                     <a href="{$base}/courses/{$course['id']}?tab={$key}" n:class="tab, $tab === $key ? is-active"><span class="msi">{$icon}</span>{$label}</a>
                 {/foreach}
@@ -674,7 +675,7 @@
                             <div class="list-title">{$s['full_name']}{if $s['group_name']} <span class="chip chip-muted">{$s['group_name']}</span>{/if}</div>
                             {if $s['email']}<div class="hint mono">{$s['email']}</div>{/if}
                         </div>
-                        <a class="btn btn-sm" href="{$base}/messages/{$course['id']}/{$s['id']}" title="ส่งข้อความส่วนตัวถึง {$s['full_name']}"><span class="msi" aria-hidden="true">chat</span>ส่งข้อความ</a>
+                        {if $isOwner}<a class="btn btn-sm" href="{$base}/messages/{$course['id']}/{$s['id']}" title="ส่งข้อความส่วนตัวถึง {$s['full_name']}"><span class="msi" aria-hidden="true">chat</span>ส่งข้อความ</a>{/if}
                         {if $s['via_group_id']}
                             <span class="chip chip-muted" title="ถอนได้ทั้งกลุ่มที่การ์ดกลุ่มผู้เรียนของรายวิชา">ผูกกลุ่ม {$s['via_group_name']}</span>
                         {else}
@@ -743,6 +744,76 @@
             {/foreach}
             {if !$reports}<div class="empty"><h3>ยังไม่มีหน่วยการเรียน</h3><p>เพิ่มหน่วยการเรียนในแท็บหน่วยการเรียนก่อน แล้วบันทึกหลังสอนเมื่อสอนแต่ละหน่วยจบ</p></div>{/if}
 
+        {elseif $tab === 'teachers'}
+            <div class="card co-teach">
+                <h2>ผู้สอนรายวิชานี้</h2>
+                <div class="card-sub">
+                    ครูร่วมสอนเห็นรายวิชานี้ใน "รายวิชาของฉัน" ดูและเพิ่ม/แก้ไขเนื้อหาได้ทั้งหมด — หน่วยการเรียน แบบทดสอบ ใบงาน งานที่มอบหมาย ประกาศ ตรวจงาน และรายชื่อนักเรียน
+                    · ส่วนการแก้ข้อมูลรายวิชา เก็บเข้าคลัง แสดงบนหน้าแรก แชร์แผน ข้อความส่วนตัวกับนักเรียน และเชิญ/ถอนครูร่วมสอน เป็นของครูเจ้าของรายวิชา
+                </div>
+
+                <div class="list">
+                    {if $owner}
+                        <div class="list-row">
+                            <div class="mini-avatar">{mb_substr($owner['full_name'] ?: $owner['username'], 0, 2)}</div>
+                            <div class="list-main">
+                                <div class="list-title">{$owner['full_name'] ?: $owner['username']} {if $isOwner}<span class="chip chip-muted">คุณ</span>{/if}</div>
+                                {if $owner['subject_area']}<div class="list-meta">{$owner['subject_area']}</div>{/if}
+                            </div>
+                            <span class="chip chip-ok">เจ้าของรายวิชา</span>
+                        </div>
+                    {/if}
+                    {foreach $coInstructors as $t}
+                        <div class="list-row">
+                            <div class="mini-avatar">{mb_substr($t['full_name'] ?: $t['username'], 0, 2)}</div>
+                            <div class="list-main">
+                                <div class="list-title">{$t['full_name'] ?: $t['username']} {if $t['id'] == $me}<span class="chip chip-muted">คุณ</span>{/if}</div>
+                                <div class="list-meta">{if $t['subject_area']}{$t['subject_area']} · {/if}ร่วมสอนตั้งแต่ {$t['since']}</div>
+                            </div>
+                            <span class="chip chip-muted">ครูร่วมสอน</span>
+                            {if $isOwner}
+                                <form method="post" action="{$base}/courses/{$course['id']}/instructors/{$t['id']}/remove"
+                                      data-confirm-title="ถอน {$t['full_name']} ออกจากครูร่วมสอน" data-confirm-ok="ถอนออก" data-confirm-danger
+                                      data-confirm="ครูท่านนี้จะไม่เห็นรายวิชานี้อีก · เนื้อหาที่เคยเพิ่มไว้ยังอยู่ในรายวิชาครบ">
+                                    <input type="hidden" name="_token" value="{$csrf}">
+                                    <button class="btn btn-sm btn-danger" type="submit"><span class="msi" aria-hidden="true">person_remove</span>ถอนออก</button>
+                                </form>
+                            {elseif $t['id'] == $me}
+                                <form method="post" action="{$base}/courses/{$course['id']}/instructors/{$t['id']}/remove"
+                                      data-confirm-title="ออกจากการร่วมสอน" data-confirm-ok="ออกจากรายวิชา" data-confirm-danger
+                                      data-confirm="รายวิชานี้จะหายจากรายวิชาของคุณ · เนื้อหาที่คุณเพิ่มไว้ยังอยู่ในรายวิชา ครูเจ้าของเชิญกลับมาได้ภายหลัง">
+                                    <input type="hidden" name="_token" value="{$csrf}">
+                                    <button class="btn btn-sm btn-danger" type="submit"><span class="msi" aria-hidden="true">logout</span>ออกจากการร่วมสอน</button>
+                                </form>
+                            {/if}
+                        </div>
+                    {/foreach}
+                </div>
+                {if !$coInstructors}<p class="hint co-teach-empty">ยังไม่มีครูร่วมสอน</p>{/if}
+            </div>
+
+            {if $isOwner}
+                <form class="card co-teach-invite" method="post" action="{$base}/courses/{$course['id']}/instructors">
+                    <input type="hidden" name="_token" value="{$csrf}">
+                    <h2><span class="msi" aria-hidden="true">group_add</span> เชิญครูร่วมสอน</h2>
+                    {if !$instructorsReady}
+                        <div class="card-sub">ระบบครูร่วมสอนยังไม่พร้อม — ผู้ดูแลระบบต้องปรับฐานข้อมูลที่หน้าฐานข้อมูลก่อน</div>
+                    {elseif !$invitable}
+                        <div class="card-sub">ไม่มีครูท่านอื่นให้เชิญแล้ว</div>
+                    {else}
+                        <div class="card-sub">เลือกครูที่มีบัญชีในระบบ ครูท่านนั้นจะเห็นรายวิชานี้ทันที และถอนออกได้ทุกเมื่อ</div>
+                        <div class="co-teach-row">
+                            <select class="input" name="user_id" required data-combo>
+                                <option value="">— ค้นหาชื่อครู —</option>
+                                {foreach $invitable as $t}
+                                    <option value="{$t['id']}">{$t['full_name']}{if $t['subject_area']} · {$t['subject_area']}{/if}</option>
+                                {/foreach}
+                            </select>
+                            <button class="btn btn-primary" type="submit"><span class="msi" aria-hidden="true">group_add</span>เพิ่มเป็นครูร่วมสอน</button>
+                        </div>
+                    {/if}
+                </form>
+            {/if}
         {else}
             {if $scoreRows}
                 <div class="table-scroll">

@@ -34,7 +34,7 @@ use Slim\Exception\HttpNotFoundException;
 
 final class CourseController
 {
-    private const TABS = ['units', 'feed', 'quizzes', 'worksheets', 'tasks', 'students', 'scores', 'reports'];
+    private const TABS = ['units', 'feed', 'quizzes', 'worksheets', 'tasks', 'students', 'scores', 'reports', 'teachers'];
 
     public function __construct(
         private readonly View $view,
@@ -78,6 +78,88 @@ final class CourseController
         ]);
     }
 
+    /**
+     * POST /courses/{id}/instructors — เจ้าของรายวิชาเชิญครูคนอื่นมาร่วมสอน
+     * ครูร่วมสอนเห็นรายวิชานี้ในรายวิชาของตัวเองทันที ดูและเพิ่ม/แก้ไขเนื้อหาได้
+     */
+    public function addInstructor(Request $request, Response $response, array $args): Response
+    {
+        $user = $request->getAttribute('user');
+        $data = (array) $request->getParsedBody();
+        $courseId = (int) $args['id'];
+        $back = $response->withHeader('Location', Url::to('/courses/' . $courseId . '?tab=teachers'))->withStatus(302);
+
+        if (!Csrf::check($data['_token'] ?? null)) {
+            Flash::error('เซสชันหมดอายุ กรุณาลองใหม่อีกครั้ง');
+
+            return $back;
+        }
+        $course = $this->requireOwnedCourse($request, $courseId, (int) $user['id'], true);
+        if (!$this->courses->instructorsReady()) {
+            Flash::error('ระบบครูร่วมสอนยังไม่พร้อม — ผู้ดูแลระบบต้องปรับฐานข้อมูลที่หน้าฐานข้อมูลก่อน');
+
+            return $back;
+        }
+
+        $teacherId = (int) ($data['user_id'] ?? 0);
+        $picked = null;
+        foreach ($this->courses->invitableTeachers($course) as $t) {
+            if ((int) $t['id'] === $teacherId) {
+                $picked = $t;
+                break;
+            }
+        }
+        if ($picked === null) {
+            Flash::error('กรุณาเลือกครูที่จะเชิญจากรายชื่อ (ครูที่ร่วมสอนอยู่แล้วหรือบัญชีที่ปิดใช้งานเชิญไม่ได้)');
+
+            return $back;
+        }
+
+        $this->courses->addCoInstructor($courseId, $teacherId, (int) $user['id']);
+        $this->auth->log('course.add_instructor', 'course#' . $courseId, ['user_id' => $teacherId]);
+        Flash::success('เพิ่ม ' . $picked['full_name'] . ' เป็นครูร่วมสอนแล้ว · รายวิชานี้จะขึ้นใน "รายวิชาของฉัน" ของครูท่านนั้น');
+
+        return $back;
+    }
+
+    /**
+     * POST /courses/{id}/instructors/{userId}/remove — เจ้าของถอนครูร่วมสอน หรือครูร่วมสอนออกจากรายวิชาเอง
+     * เนื้อหาที่ครูร่วมสอนเคยเพิ่มยังอยู่ในรายวิชาครบ
+     */
+    public function removeInstructor(Request $request, Response $response, array $args): Response
+    {
+        $user = $request->getAttribute('user');
+        $data = (array) $request->getParsedBody();
+        $courseId = (int) $args['id'];
+        $targetId = (int) $args['userId'];
+        $self = $targetId === (int) $user['id'];
+
+        if (!Csrf::check($data['_token'] ?? null)) {
+            Flash::error('เซสชันหมดอายุ กรุณาลองใหม่อีกครั้ง');
+
+            return $response->withHeader('Location', Url::to('/courses/' . $courseId . '?tab=teachers'))->withStatus(302);
+        }
+        // ออกเอง: แค่เป็นผู้สอนรายวิชานี้ก็พอ · ถอนคนอื่น: เฉพาะเจ้าของรายวิชา
+        $course = $this->requireOwnedCourse($request, $courseId, (int) $user['id'], !$self);
+        $name = (string) $this->db->value('SELECT full_name FROM {users} WHERE id = ?', [$targetId]);
+
+        if (!$this->courses->removeCoInstructor($courseId, $targetId)) {
+            Flash::error('ไม่พบครูท่านนี้ในรายชื่อครูร่วมสอน');
+
+            return $response->withHeader('Location', Url::to('/courses/' . $courseId . '?tab=teachers'))->withStatus(302);
+        }
+        $this->auth->log($self ? 'course.leave_instructor' : 'course.remove_instructor', 'course#' . $courseId, ['user_id' => $targetId]);
+
+        if ($self) {
+            Flash::success('ออกจากการร่วมสอนรายวิชา ' . $course['name'] . ' แล้ว');
+
+            return $response->withHeader('Location', Url::to('/courses'))->withStatus(302);
+        }
+        Flash::success('ถอน ' . $name . ' ออกจากครูร่วมสอนแล้ว · เนื้อหาที่เคยเพิ่มไว้ยังอยู่ในรายวิชาครบ');
+
+        return $response->withHeader('Location', Url::to('/courses/' . $courseId . '?tab=teachers'))->withStatus(302);
+    }
+
     /** ครูเผยแพร่/ยกเลิกเผยแพร่รายวิชาทีละวิชาในหน้าแรกสาธารณะ */
     public function landingVisibility(Request $request, Response $response, array $args): Response
     {
@@ -90,7 +172,7 @@ final class CourseController
             return $response->withHeader('Location', Url::to('/courses'))->withStatus(302);
         }
 
-        $course = $this->requireOwnedCourse($request, (int) $args['id'], (int) $user['id']);
+        $course = $this->requireOwnedCourse($request, (int) $args['id'], (int) $user['id'], true);
         $visible = ($data['visible'] ?? '') === '1';
         $this->courses->setLandingForCourse((int) $course['id'], $visible);
 
@@ -470,7 +552,7 @@ final class CourseController
     {
         $user = $request->getAttribute('user');
         $course = isset($args['id'])
-            ? $this->requireOwnedCourse($request, (int) $args['id'], (int) $user['id'])
+            ? $this->requireOwnedCourse($request, (int) $args['id'], (int) $user['id'], true)
             : null;
         $units = $course !== null ? $this->units->forCourse((int) $course['id']) : [];
         $lessonUnits = array_values(array_filter($units, static fn (array $u): bool => !UnitRepository::isExam($u)));
@@ -532,7 +614,7 @@ final class CourseController
         }
 
         $course = isset($args['id'])
-            ? $this->requireOwnedCourse($request, (int) $args['id'], (int) $user['id'])
+            ? $this->requireOwnedCourse($request, (int) $args['id'], (int) $user['id'], true)
             : null;
 
         $code = trim((string) ($data['code'] ?? ''));
@@ -691,7 +773,7 @@ final class CourseController
             return $this->back($response);
         }
 
-        $course = $this->requireOwnedCourse($request, (int) $args['id'], (int) $user['id']);
+        $course = $this->requireOwnedCourse($request, (int) $args['id'], (int) $user['id'], true);
         $this->courses->archive((int) $course['id']);
         Flash::success('เก็บรายวิชา ' . $course['name'] . ' เข้าคลังแล้ว · ข้อมูลบทเรียนและคะแนนยังอยู่ครบ');
 
@@ -826,10 +908,13 @@ final class CourseController
             $tab = 'units';
         }
 
+        $isOwner = (int) $course['teacher_id'] === (int) $user['id'];
         $data = [
             'page' => 'courses',
             'course' => $course,
             'tab' => $tab,
+            'isOwner' => $isOwner,
+            'instructorsReady' => $this->courses->instructorsReady(),
         ];
 
         $data += match ($tab) {
@@ -865,21 +950,38 @@ final class CourseController
             ],
             'scores'   => $this->scoreBoard($course['id']),
             'reports'  => ['reports' => $this->unitReports((int) $course['id'])],
+            'teachers' => [
+                'owner' => $this->db->first('SELECT id, full_name, username, subject_area FROM {users} WHERE id = ?', [(int) $course['teacher_id']]),
+                'coInstructors' => array_map(static fn (array $t): array => $t + ['since' => Thai::date($t['created_at'])], $this->courses->coInstructors((int) $course['id'])),
+                'me' => (int) $user['id'],
+                'invitable' => $isOwner && $this->courses->instructorsReady() ? $this->courses->invitableTeachers($course) : [],
+            ],
             default    => [],
         };
 
         return $this->view->render($response, 'courses/show', $data);
     }
 
-    /** @return array<string,mixed> */
-    private function requireOwnedCourse(Request $request, int $courseId, int $teacherId): array
+    /**
+     * รายวิชาที่ครูคนนี้สอน: เจ้าของ หรือครูร่วมสอน
+     * $ownerOnly = งานที่สงวนไว้ให้เจ้าของรายวิชา (แก้ข้อมูลรายวิชา เก็บเข้าคลัง แสดงบนหน้าแรก จัดการครูร่วมสอน)
+     *
+     * @return array<string,mixed>
+     */
+    private function requireOwnedCourse(Request $request, int $courseId, int $teacherId, bool $ownerOnly = false): array
     {
         $course = $this->courses->find($courseId);
         if ($course === null) {
             throw new HttpNotFoundException($request, 'ไม่พบรายวิชานี้');
         }
-        if ((int) $course['teacher_id'] !== $teacherId) {
+        if ((int) $course['teacher_id'] === $teacherId) {
+            return $course;
+        }
+        if (!$this->courses->isCoInstructor($courseId, $teacherId)) {
             throw new HttpForbiddenException($request, 'คุณไม่ได้เป็นผู้สอนรายวิชานี้');
+        }
+        if ($ownerOnly) {
+            throw new HttpForbiddenException($request, 'ครูร่วมสอนทำรายการนี้ไม่ได้ — เฉพาะครูเจ้าของรายวิชาเท่านั้น');
         }
 
         return $course;

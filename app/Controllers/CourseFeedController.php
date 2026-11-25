@@ -121,7 +121,7 @@ final class CourseFeedController
         if ($course === null) {
             throw new HttpNotFoundException($request, 'ไม่พบรายวิชานี้');
         }
-        if ((int) $course['teacher_id'] !== (int) $request->getAttribute('user')['id']) {
+        if (!$this->courses->canTeach($course, (int) $request->getAttribute('user')['id'])) {
             throw new HttpForbiddenException($request, 'คุณไม่ได้เป็นผู้สอนรายวิชานี้');
         }
 

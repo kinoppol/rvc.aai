@@ -218,7 +218,7 @@ final class QuizResultsController
     private function owned(Request $request, array $args): array
     {
         $course = $this->courses->find((int) $args['courseId']);
-        if ($course === null || (int) $course['teacher_id'] !== (int) $request->getAttribute('user')['id']) {
+        if ($course === null || !$this->courses->canTeach($course, (int) $request->getAttribute('user')['id'])) {
             throw new HttpNotFoundException($request, 'ไม่พบรายวิชานี้');
         }
         $quiz = $this->quizzes->find((int) $args['quizId']);

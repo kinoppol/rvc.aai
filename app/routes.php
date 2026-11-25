@@ -154,6 +154,9 @@ return static function (App $app): void {
             $t->post('/{id:[0-9]+}/students', [CourseController::class, 'addStudents']);
             $t->post('/{id:[0-9]+}/students/{studentId:[0-9]+}/drop', [CourseController::class, 'dropStudent']);
             $t->post('/{id:[0-9]+}/students/drop', [CourseController::class, 'dropStudents']);
+            // ครูร่วมสอน: เจ้าของเชิญ/ถอน · ครูร่วมสอนถอนตัวเองได้
+            $t->post('/{id:[0-9]+}/instructors', [CourseController::class, 'addInstructor']);
+            $t->post('/{id:[0-9]+}/instructors/{userId:[0-9]+}/remove', [CourseController::class, 'removeInstructor']);
             $t->post('/{id:[0-9]+}/groups', [CourseController::class, 'linkGroup']);
             $t->post('/{id:[0-9]+}/midterm', [CourseController::class, 'moveMidterm']);
             $t->post('/{id:[0-9]+}/groups/{groupId:[0-9]+}/remove', [CourseController::class, 'unlinkGroup']);
