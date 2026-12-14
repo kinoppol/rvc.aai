@@ -24,8 +24,8 @@ final class RvcOne
 
     private const DEFAULTS = [
         'enabled'       => true,
-        'authorize_url' => 'http://workspace.rvc.ac.th/oa/index.php',
-        'verify_url'    => 'http://workspace.rvc.ac.th/oa/api/verify_token.php',
+        'authorize_url' => 'https://workspace.rvc.ac.th/oa/index.php',
+        'verify_url'    => 'https://workspace.rvc.ac.th/oa/api/verify_token.php',
         'client_id'     => 'cl_65d249d300',
         // ความลับของแอปที่ RVC-ONE ออกให้ — verify_token.php ต้องการ HTTP Basic (client_id:client_secret)
         // ตั้งจากหน้า "ตั้งค่าระบบ" (เก็บเข้ารหัสใน settings) หรือ `sso.client_secret` ใน config/config.php ห้าม commit ลง git
@@ -33,8 +33,15 @@ final class RvcOne
         // ต้องตรงกับที่ลงทะเบียนไว้ใน RVC-ONE ทุกตัวอักษร
         'redirect_uri'  => 'https://aai.rvc.ac.th/web/auth/callback',
         // User-sync API — ดึงรายชื่อผู้ใช้แบบ server-to-server ด้วย client_id / client_secret ชุดเดียวกับ SSO
-        'users_url'     => 'http://workspace.rvc.ac.th/oa/api/users.php',
+        'users_url'     => 'https://workspace.rvc.ac.th/oa/api/users.php',
     ];
+    /**
+     * โฮสต์ของ RVC-ONE ที่ย้ายไปอยู่หลัง Cloudflare tunnel แล้ว — http:// ถูก 301 ไป https://
+     * (เราไม่ตาม redirect เพราะ POST จะกลายเป็น GET และ Basic auth จะวิ่งผ่าน http) จึงอัปเกรดให้เองแม้ config เก่ายังเป็น http
+     */
+    private const HTTPS_ONLY_HOSTS = ['workspace.rvc.ac.th'];
+    /** Cloudflare (Bot Fight / WAF) มักบล็อกคำขอที่ไม่มี User-Agent ซึ่ง cURL ของ PHP ไม่ส่งให้เอง */
+    private const USER_AGENT = 'RVC-Learn/1.0 (+https://aai.rvc.ac.th/web)';
     private const TIMEOUT = 10;
     /** User-sync หน้าละไม่เกิน 1,000 คน ใช้เวลานานกว่าการตรวจโทเคน */
     private const USERS_TIMEOUT = 60;
@@ -202,6 +209,7 @@ final class RvcOne
             curl_setopt_array($ch, [
                 CURLOPT_HTTPGET        => true,
                 CURLOPT_HTTPHEADER     => ['Accept: application/json'],
+                CURLOPT_USERAGENT      => self::USER_AGENT,
                 CURLOPT_HTTPAUTH       => CURLAUTH_BASIC,
                 CURLOPT_USERPWD        => $this->clientId() . ':' . $secret,
                 CURLOPT_RETURNTRANSFER => true,
@@ -212,6 +220,7 @@ final class RvcOne
             $raw = curl_exec($ch);
             $errno = curl_errno($ch);
             $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $redirect = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
             curl_close($ch);
 
             $retry = $raw === false || $errno !== 0 || $status === 429 || $status >= 500;
@@ -231,6 +240,7 @@ final class RvcOne
         }
 
         $data = json_decode(ltrim((string) $raw, "\xEF\xBB\xBF \r\n\t"), true);
+        $this->guardGateway($status, $data, $redirect, 'users_url');
         $error = is_array($data) && is_string($data['error'] ?? null) ? $data['error'] : '';
         if ($status !== 200 || !is_array($data) || ($data['ok'] ?? null) !== true) {
             [$reason, $message] = match ($error) {
@@ -266,6 +276,7 @@ final class RvcOne
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => http_build_query(['token_id' => $tokenId, 'token_key' => $tokenKey]),
             CURLOPT_HTTPHEADER     => ['Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'],
+            CURLOPT_USERAGENT      => self::USER_AGENT,
             CURLOPT_HTTPAUTH       => CURLAUTH_BASIC,
             CURLOPT_USERPWD        => $this->clientId() . ':' . $secret,
             CURLOPT_RETURNTRANSFER => true,
@@ -276,6 +287,7 @@ final class RvcOne
         $raw = curl_exec($ch);
         $errno = curl_errno($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $redirect = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
         curl_close($ch);
 
         if ($raw === false || $errno !== 0) {
@@ -284,11 +296,47 @@ final class RvcOne
                 : 'เชื่อมต่อระบบ RVC-ONE ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
         }
 
-        return [$status, json_decode(ltrim((string) $raw, "\xEF\xBB\xBF \r\n\t"), true)];
+        $data = json_decode(ltrim((string) $raw, "\xEF\xBB\xBF \r\n\t"), true);
+        $this->guardGateway($status, $data, $redirect, 'verify_url');
+
+        return [$status, $data];
+    }
+
+    /**
+     * คำตอบที่ไม่ได้มาจาก RVC-ONE เอง แต่มาจากด่านหน้า (Cloudflare) — แปลเป็นข้อความที่บอกวิธีแก้
+     *
+     * @throws RvcOneException `unavailable`
+     */
+    private function guardGateway(int $status, mixed $data, string $redirect, string $key): void
+    {
+        if ($status >= 300 && $status < 400) {
+            throw new RvcOneException('unavailable', sprintf(
+                'RVC-ONE ย้ายที่อยู่ของ API (HTTP %d ไปที่ %s) — แก้ sso.%s ใน config/config.php ให้ตรงกับที่อยู่ใหม่',
+                $status,
+                $redirect !== '' ? $redirect : 'ไม่ระบุ',
+                $key
+            ), 'redirect');
+        }
+        // Cloudflare ตอบหน้า HTML (challenge / WAF / tunnel ล่ม) แทน JSON ของ RVC-ONE
+        if (!is_array($data) && in_array($status, [403, 429, 502, 503, 520, 521, 522, 523, 524, 525, 526, 530], true)) {
+            throw new RvcOneException('unavailable', $status === 403 || $status === 429
+                ? sprintf('Cloudflare ของ RVC-ONE ปฏิเสธคำขอจากเซิร์ฟเวอร์นี้ (HTTP %d) — ให้ผู้ดูแล RVC-ONE ยกเว้น WAF / Bot Fight Mode สำหรับ /oa/api/ หรือ IP ของเซิร์ฟเวอร์นี้', $status)
+                : sprintf('เชื่อมต่อ RVC-ONE ผ่าน Cloudflare ไม่สำเร็จ (HTTP %d — tunnel หรือเซิร์ฟเวอร์ RVC-ONE อาจขัดข้อง) กรุณาลองใหม่อีกครั้ง', $status),
+                'gateway');
+        }
     }
 
     private function setting(string $key): mixed
     {
-        return $this->config->get('sso.' . $key, self::DEFAULTS[$key]);
+        $value = $this->config->get('sso.' . $key, self::DEFAULTS[$key]);
+        // config เก่าบนเซิร์ฟเวอร์อาจยังเป็น http:// — โฮสต์ที่อยู่หลัง Cloudflare ต้องเป็น https เสมอ
+        if (str_ends_with($key, '_url') && is_string($value) && str_starts_with(strtolower($value), 'http://')) {
+            $host = strtolower((string) parse_url($value, PHP_URL_HOST));
+            if (in_array($host, self::HTTPS_ONLY_HOSTS, true)) {
+                $value = 'https://' . substr($value, 7);
+            }
+        }
+
+        return $value;
     }
 }
